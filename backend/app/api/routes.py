@@ -15,7 +15,39 @@ from app.services.assessment import (
     assess_telemetry_coverage,
 )
 from app.services.llm_reporting import generate_llm_narrative
+from app.services.llm_report_service import enabled as llm_reports_enabled
+from starlette.concurrency import run_in_threadpool
+
 router = APIRouter(prefix="/api", tags=["SOC Sentinel"])
+
+
+def _run_pipeline(temp_path: Path, original_filename: str):
+    # Stage 1: Ingest and normalize.
+    ingestion_result = ingest_file(temp_path, source_name=original_filename)
+    events = ingestion_result["events"]
+
+    # Stage 2: Detect suspicious activity.
+    alerts = run_detection(events)
+    alerts = enrich_alerts_with_attack(alerts)
+    alerts = enrich_alerts_with_confidence(alerts, events)
+    coverage = assess_telemetry_coverage(events)
+
+    # Stage 3: Correlate alerts into incidents and build the report.
+    incidents = correlate_alerts(alerts, events)
+    report = generate_investigation_report(
+        events=events,
+        alerts=alerts,
+        incidents=incidents,
+        telemetry_coverage=coverage,
+    )
+
+    # Derived findings are only sent to Groq when LLM reports are opted in.
+    if llm_reports_enabled():
+        report = generate_llm_narrative(report)
+    else:
+        report = {**report, "llm_status": "disabled", "llm_error": None}
+
+    return ingestion_result, alerts, coverage, incidents, report
 
 
 @router.post("/analyze")
@@ -66,30 +98,12 @@ async def analyze_logs(file: UploadFile = File(...)):
             temp_file.write(content)
             temp_path = Path(temp_file.name)
 
-        # Stage 1: Ingest and normalize.
-        ingestion_result = ingest_file(
-            temp_path,
-            source_name=original_filename
+        # The pipeline (and the optional Groq call) is blocking; run it off the
+        # event loop so one analysis does not stall every other request.
+        ingestion_result, alerts, coverage, incidents, report = await run_in_threadpool(
+            _run_pipeline, temp_path, original_filename
         )
 
-        events = ingestion_result["events"]
-
-        # Stage 2: Detect suspicious activity.
-        alerts = run_detection(events)
-
-        alerts = enrich_alerts_with_attack(alerts)
-        alerts = enrich_alerts_with_confidence(alerts, events)
-
-        coverage = assess_telemetry_coverage(events)
-        # Stage 3: Correlate alerts into incidents.
-        incidents = correlate_alerts(alerts, events)
-        report = generate_investigation_report(
-            events=events,
-            alerts=alerts,
-            incidents=incidents,
-            telemetry_coverage=coverage,
-        )
-        report = generate_llm_narrative(report)
         # Stage 4: Prepare a safe API response.
         quarantined_summary = [
             {
@@ -158,19 +172,19 @@ async def counterfactual_analysis(
     # Parse the event IDs supplied by the analyst.
     try:
         parsed_ids = json.loads(event_ids_to_exclude)
-
-        if isinstance(parsed_ids, str):
-            excluded_ids = [parsed_ids]
-
-        elif isinstance(parsed_ids, list):
-            excluded_ids = parsed_ids
-
-        else:
-            raise ValueError("Invalid event ID format.")
-
     except json.JSONDecodeError:
         # Support a single plain event ID submitted by Swagger.
-        excluded_ids = [event_ids_to_exclude.strip()]
+        parsed_ids = event_ids_to_exclude.strip()
+
+    if isinstance(parsed_ids, str):
+        excluded_ids = [parsed_ids]
+    elif isinstance(parsed_ids, list):
+        excluded_ids = parsed_ids
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Event IDs must be a list of non-empty strings."
+        )
 
     if (
         not isinstance(excluded_ids, list)

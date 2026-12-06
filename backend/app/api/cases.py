@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, UploadFile
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError, IntegrityError
+from starlette.concurrency import run_in_threadpool
 
 from app.db import repository as repo
 from app.db.engine import DatabaseNotConfigured, get_engine
@@ -69,7 +70,11 @@ async def upload(file: UploadFile = File(...)):
         return _err(400, "EMPTY_FILE", "Uploaded file is empty.", rid)
     if len(content) > MAX_FILE_SIZE:
         return _err(413, "FILE_TOO_LARGE", "File exceeds the 10 MB size limit.", rid)
+    # ingestion and the database round-trips are blocking; keep them off the event loop
+    return await run_in_threadpool(_process_upload, content, name, ext, rid)
 
+
+def _process_upload(content: bytes, name: str, ext: str, rid: str):
     tmp = None
     try:
         with tempfile.NamedTemporaryFile(mode="wb", suffix=ext, delete=False) as t:

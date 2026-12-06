@@ -232,9 +232,19 @@ def ingest_file(
     # utf-8-sig removes a UTF-8 BOM, if present.
     text = file_bytes.decode("utf-8-sig")
 
+    # PostgreSQL text columns cannot store NUL characters; reject up front
+    # instead of failing later as a database error.
+    if "\x00" in text:
+        raise ValueError("File contains NUL (0x00) characters and is not a valid text log")
+
     source = _canonical_source_name(source_name or file_path.name)
 
-    records = _read_records_with_provenance(file_path, text)
+    try:
+        records = _read_records_with_provenance(file_path, text)
+    except csv.Error as error:
+        raise ValueError(f"Malformed CSV: {error}") from error
+    except RecursionError as error:
+        raise ValueError("JSON is nested too deeply") from error
 
     if len(records) > MAX_RECORDS:
         raise ValueError("File exceeds the 10,000 record limit")
