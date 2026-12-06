@@ -1,5 +1,11 @@
 # SOC Sentinel: Frontend ↔ Backend Integration Status
 
+> **Update 2026-12-06 (`feat/integration`, PR #4):** all 8 contract operations are implemented by the real backend
+> (FastAPI + PostgreSQL). The production build was exercised end to end in a real browser (Playwright, mocks off)
+> across Command Center, Evidence Room, Reports, Investigation, Counterfactual, Red Team and Decision flows:
+> 110 browser checks passed on the final run. `realBackendContract.test.ts` now also covers recorded v1.0 responses
+> (`realContractSamples.ts`). The audit below is the 2026-11-19 baseline and is kept for history.
+
 _Audit date: 2026-11-19. Frontend: branch `feat/frontend-experience`. Backend audited read-only from `origin/backend-dev` @ `d74a66c` (one commit past `main`), run in an isolated virtualenv (58 backend tests pass)._
 
 **Headline:** the frontend is built against the agreed 8-endpoint contract and has been exercised **only against the in-app mock**. The real backend currently implements **2 of the 8 operations, in different shapes**, with no persistence. No frontend screen has been verified against a real backend response for the agreed contract.

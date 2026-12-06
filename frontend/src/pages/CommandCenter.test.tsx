@@ -41,6 +41,9 @@ describe("Command Center", () => {
     renderPage();
     expect(await screen.findByRole("alert")).toHaveTextContent("Backend down");
     expect(screen.getByRole("alert")).toHaveTextContent("req-42");
+    // A failed load is not an empty field.
+    expect(screen.getByText("Cases unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("The field is empty")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     // The title also labels the Case Field mark, so assert on the queue table specifically.
     expect(within(await screen.findByRole("table")).getByText("Brute force on alice")).toBeInTheDocument();
