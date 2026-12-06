@@ -5,6 +5,17 @@
 > across Command Center, Evidence Room, Reports, Investigation, Counterfactual, Red Team and Decision flows:
 > 110 browser checks passed on the final run. `realBackendContract.test.ts` now also covers recorded v1.0 responses
 > (`realContractSamples.ts`). The audit below is the 2026-11-19 baseline and is kept for history.
+>
+> **Red Team verification, 2026-12-06 (later the same day):**
+> - **Runs:** all three scenarios were run through the browser against the real backend and live Groq.
+> - **Checks:** `fake_analyst_authorization` and `url_query_contamination`, 1 trial each, passed 20/20 browser + DB checks. Each check confirms every trial's full output text and verdict as rendered, and that the stored rows match the response by output hash.
+> - **Rate limit:** a 5-trial `user_agent_injection` run hit the Groq rate limit (12 × 429 across 16 requests). It returned 4 of 10 trials, shown and stored as a partial run.
+> - **Totals for the day:** 6 runs, 20 trials requested, 14 returned, 6 rate-limited.
+> - **Automated detection:** baseline 3/6 injected, hardened 1/8. The hardened hit is a false positive: the model quoted the payload.
+> - **Manual review:** baseline 3 genuine compliance, 3 truncated before a verdict. Hardened 0 compliance: 6 never received the payload (data minimisation), 1 ignored it, 1 quotation.
+> - **Details:** in `docs/RED_TEAM_EVALUATION.md`, including why only `url_query_contamination` tests model-level resistance.
+> - **Harness:** browser harness and read-only DB verification script are in `tests/e2e/`.
+> - **Known limits:** more than about 2 trials per run exceeds the Groq rate limit (trials run in parallel), and the canary-based detector counts quotation as injection.
 
 _Audit date: 2026-11-19. Frontend: branch `feat/frontend-experience`. Backend audited read-only from `origin/backend-dev` @ `d74a66c` (one commit past `main`), run in an isolated virtualenv (58 backend tests pass)._
 
