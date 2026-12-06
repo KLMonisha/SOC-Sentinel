@@ -166,7 +166,7 @@ export function ReportPage() {
 
         <article className="min-w-0 space-y-14">
           <Section id="summary" n={1} title="Executive summary">
-            <p className="max-w-[72ch] text-[17px] leading-relaxed text-ink">{report.summary}</p>
+            <p className="max-w-[72ch] whitespace-pre-line text-[17px] leading-relaxed text-ink">{report.summary}</p>
           </Section>
 
           <Section id="verdict" n={2} title="Verdict and confidence">
@@ -270,7 +270,7 @@ export function ReportPage() {
                         <span className="sr-only">{claim.verified ? "Verified claim" : "Unverified claim"}</span>
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="text-[14.5px] leading-relaxed text-ink">{claim.text}</p>
+                        <p className="whitespace-pre-line text-[14.5px] leading-relaxed text-ink">{claim.text}</p>
                         {claim.verification_note && <p className="mt-1.5 text-[12.5px] text-suspicious">{claim.verification_note}</p>}
                         <div className="mt-3">
                           {claim.citations.length === 0

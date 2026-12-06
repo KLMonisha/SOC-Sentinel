@@ -86,7 +86,7 @@ export function CommandCenter() {
           <FieldLegend />
         </div>
         <div className="h-[clamp(340px,50vh,620px)]">
-          <CaseField cases={cases} matchIds={matchIds} hoverId={hoverId} onHover={setHoverId} loading={queue.kind === "loading"} />
+          <CaseField cases={cases} matchIds={matchIds} hoverId={hoverId} onHover={setHoverId} loading={queue.kind === "loading"} unavailable={queue.kind === "error"} />
         </div>
       </Reveal>
 

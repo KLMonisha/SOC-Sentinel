@@ -39,6 +39,16 @@ describe("Report page", () => {
     expect(screen.getByText(bruteForceReport.verdict_rationale)).toBeInTheDocument();
   });
 
+  test("keeps the line breaks of LLM reports so AI explanations are not run into the claim text", async () => {
+    const claim = { ...bruteForceReport.claims[0]!, text: "Brute force: 5 failures.\n\nAI-generated explanation (model-x): Repeated failures." };
+    vi.mocked(api.getReport).mockResolvedValue(reportWith({ generated_by: "llm", summary: "AI-generated summary (model-x): A.\n\nAI-generated case explanation: B.", claims: [claim] }));
+    mount();
+    const summary = await screen.findByText(/AI-generated summary/);
+    expect(summary).toHaveClass("whitespace-pre-line");
+    expect(summary.textContent).toContain("A.\n\nAI-generated case explanation");
+    expect(screen.getByText(/AI-generated explanation \(model-x\)/)).toHaveClass("whitespace-pre-line");
+  });
+
   test("reads the stored report once and does not regenerate it on render", async () => {
     mount();
     await screen.findByRole("heading", { name: /Executive summary/i });

@@ -197,9 +197,11 @@ def generate_llm_narrative(report: dict) -> dict:
                 "index": index,
                 "type": claim.get("type"),
                 "title": claim.get("title"),
-                "statement": claim.get("statement"),
+                # Reports from generate_investigation_report use "text" and
+                # "citations"; accept both shapes.
+                "statement": claim.get("statement") or claim.get("text"),
                 "severity": claim.get("severity"),
-                "event_ids": claim.get("event_ids", []),
+                "event_ids": claim.get("event_ids") or claim.get("citations", []),
                 "mitre_attack": claim.get("mitre_attack", []),
             }
             for index, claim in enumerate(report.get("claims", []))
@@ -211,7 +213,8 @@ def generate_llm_narrative(report: dict) -> dict:
     }
 
     try:
-        client = Groq(api_key=api_key)
+        # Bounded wait: the SDK default (60 s x 3 attempts) can hang a request for minutes.
+        client = Groq(api_key=api_key, timeout=30.0, max_retries=1)
 
         response = client.chat.completions.create(
             model=MODEL,

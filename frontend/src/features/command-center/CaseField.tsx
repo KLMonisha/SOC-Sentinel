@@ -64,13 +64,15 @@ export function FieldLegend() {
   );
 }
 
-export function CaseField({ cases, matchIds, hoverId, onHover, loading }: {
+export function CaseField({ cases, matchIds, hoverId, onHover, loading, unavailable }: {
   cases: CaseSummary[];
   /** Cases matching the queue filters. Others recede (they are never removed from the field). */
   matchIds?: ReadonlySet<string>;
   hoverId: string | null;
   onHover: (id: string | null) => void;
   loading?: boolean;
+  /** The case list failed to load: the field is unknown, not empty. Details and retry live in the queue. */
+  unavailable?: boolean;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 960, h: 420 });
@@ -134,8 +136,12 @@ export function CaseField({ cases, matchIds, hoverId, onHover, loading }: {
         {!loading && cases.length === 0 && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center text-center">
             <div>
-              <p className="t-micro text-ink">The field is empty</p>
-              <p className="mx-auto mt-2 max-w-sm text-[13px] text-ink-muted">Ingest an authentication or web-server log. Each case it creates appears here by time window and heuristic risk.</p>
+              <p className="t-micro text-ink">{unavailable ? "Cases unavailable" : "The field is empty"}</p>
+              <p className="mx-auto mt-2 max-w-sm text-[13px] text-ink-muted">
+                {unavailable
+                  ? "The case list could not be loaded, so nothing can be plotted. See the case queue for the error and a retry."
+                  : "Ingest an authentication or web-server log. Each case it creates appears here by time window and heuristic risk."}
+              </p>
             </div>
           </div>
         )}

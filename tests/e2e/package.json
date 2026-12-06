@@ -1,0 +1,12 @@
+{
+  "name": "soc-sentinel-e2e",
+  "private": true,
+  "description": "Browser end-to-end checks against the real FastAPI + Supabase backend. Kept out of frontend/ so the app gains no dependencies.",
+  "scripts": {
+    "e2e": "node e2e.js",
+    "ready": "node demo_ready.js"
+  },
+  "dependencies": {
+    "playwright": "1.56.1"
+  }
+}

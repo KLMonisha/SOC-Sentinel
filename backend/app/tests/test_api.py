@@ -214,3 +214,52 @@ def test_counterfactual_rejects_unknown_event_id():
     )
 
     assert response.status_code == 400
+
+def test_counterfactual_rejects_non_list_json_with_400():
+    response = client.post(
+        "/api/counterfactual",
+        files={"file": ("logs.csv", b"timestamp,event_type\n2026-11-18T10:00:00Z,x\n", "text/csv")},
+        data={"event_ids_to_exclude": json.dumps({"a": 1}), "reason": "Bad shape."},
+    )
+
+    assert response.status_code == 400
+
+
+def test_analyze_malformed_csv_returns_400():
+    big_field = "x" * 200_000
+    response = client.post(
+        "/api/analyze",
+        files={"file": ("logs.csv", f"a,b\n{big_field},1\n".encode(), "text/csv")},
+    )
+
+    assert response.status_code == 400
+
+
+def test_analyze_skips_llm_when_not_enabled():
+    response = client.post(
+        "/api/analyze",
+        files={"file": ("logs.csv", b"timestamp,event_type,username\n2026-11-18T10:00:00Z,login,alice\n", "text/csv")},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["report"]["llm_status"] == "disabled"
+
+
+def test_upload_malformed_csv_returns_error_envelope_before_database():
+    response = client.post(
+        "/api/upload",
+        files={"file": ("logs.csv", ("a,b\n" + "x" * 200_000 + ",1\n").encode(), "text/csv")},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "INVALID_FILE"
+
+
+def test_upload_nul_bytes_returns_400_not_database_error():
+    response = client.post(
+        "/api/upload",
+        files={"file": ("logs.csv", b"a\x00b,c\n1,2\n", "text/csv")},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "INVALID_FILE"

@@ -88,7 +88,8 @@ def calculate_risk_score(alerts: list[dict]) -> dict:
         f"{len(distinct_events)} distinct event(s) support the case.",
         (
             f"Risk score: {base_score} base + {rule_bonus} rule bonus + "
-            f"{evidence_bonus} evidence bonus."
+            f"{evidence_bonus} evidence bonus"
+            + (" (capped at 100)." if base_score + rule_bonus + evidence_bonus > 100 else ".")
         ),
     ]
 
