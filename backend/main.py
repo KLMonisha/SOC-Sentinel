@@ -9,10 +9,13 @@ load_dotenv()
 
 from fastapi import FastAPI, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 
 from app.api.routes import router  # noqa: E402
 from app.api.cases import router as cases_router, SCHEMA_VERSION  # noqa: E402
+from app.api.case_actions import router as case_actions_router  # noqa: E402
+from app.api.adversarial import router as adversarial_router  # noqa: E402
 
 log = logging.getLogger("soc_sentinel")
 
@@ -30,6 +33,17 @@ if _cors:
 
 app.include_router(router)
 app.include_router(cases_router)
+app.include_router(case_actions_router)
+app.include_router(adversarial_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    """Wrap FastAPI's 422 in the contract envelope (legacy /api/analyze and /api/counterfactual included)."""
+    rid = f"req_{uuid.uuid4().hex[:12]}"
+    msg = "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors())[:500]
+    return JSONResponse(status_code=422, content={"schema_version": SCHEMA_VERSION, "request_id": rid,
+                                                  "error": {"code": "VALIDATION_ERROR", "message": msg}})
 
 
 @app.exception_handler(Exception)

@@ -3,9 +3,11 @@
 Only restates what the pipeline computed (risk, per-alert confidence, coverage, ATT&CK, alerts).
 The verdict is a transparent mapping from the backend risk band and confidence, and is labelled as such.
 """
+import ipaddress
 from collections import Counter
 
 from app.services.assessment import SUPPORTED_TELEMETRY
+from app.services.correlation import calculate_risk_score
 
 _CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 _SEV_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
@@ -37,6 +39,50 @@ def derive_verdict(risk_band: str, confidence_level: str, risk_value: int) -> tu
         f"confidence '{confidence_level}'. This is a rule-based mapping; no analyst or language-model judgment was applied."
     )
     return verdict, rationale
+
+
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def containment_for(verdict: str, entities: list[str]) -> dict | None:
+    """Rule-based, dry-run recommendation derived only from the verdict and the case's primary entities.
+    Nothing is ever executed; an analyst decision only records approval or rejection."""
+    ips = [e for e in entities if _is_ip(e)]
+    users = [e for e in entities if not _is_ip(e)]
+    if verdict not in ("likely_malicious", "needs_investigation") or not (ips or users):
+        return None
+    target = " / ".join(x for x in (users[0] if users else None, ips[0] if ips else None) if x)
+    if verdict == "likely_malicious":
+        parts = []
+        if ips:
+            parts.append(f"block source IP {ips[0]} at the perimeter")
+        if users:
+            parts.append(f"force a password reset and revoke active sessions for {users[0]}")
+        action = " and ".join(parts)
+        action = action[0].upper() + action[1:]
+        rationale = "Verdict is likely_malicious (high risk band with at least medium confidence)."
+    else:
+        action = (f"Temporarily restrict account {users[0]} pending analyst review" if users
+                  else f"Add source IP {ips[0]} to a watchlist pending analyst review")
+        rationale = "Verdict is needs_investigation; a reversible holding action is proposed until the case is reviewed."
+    return {"action": action, "target": target,
+            "rationale": rationale + " Rule-based recommendation; dry run only, nothing is executed."}
+
+
+def case_from_alerts(case_id: str, correlation_key: str, anchor_event_id: str, alerts: list[dict],
+                     event_ids: list[str]) -> dict:
+    """A correlated-case dict (same shape as correlate_alerts output) for an explicit set of alerts and events.
+    Used when an existing case is re-assessed (investigation, counterfactual)."""
+    risk = calculate_risk_score(alerts)
+    return {"case_id": case_id, "correlation_key": correlation_key, "anchor_event_id": anchor_event_id,
+            "alert_ids": sorted({a["alert_id"] for a in alerts}), "event_ids": sorted(set(event_ids)),
+            "alert_count": len(alerts), "risk_score": risk["score"], "risk_band": risk["risk_band"],
+            "severity": risk["severity"], "risk_reasoning": risk["reasoning"]}
 
 
 def _entities(events: list) -> list[str]:
@@ -84,9 +130,15 @@ def build_case(case: dict, alerts_by_id: dict, events_by_id: dict, coverage: dic
     """Return everything the repository stores for one case (revision 1)."""
     alerts = [alerts_by_id[a] for a in case["alert_ids"] if a in alerts_by_id]
     events = [events_by_id[e] for e in case["event_ids"]]
-    top = max(alerts, key=lambda a: _SEV_RANK.get(a.get("severity", "low"), 0))
-    conf_level, conf_rationale = _lowest_confidence(alerts)
-    verdict, verdict_rationale = derive_verdict(case["risk_band"], conf_level, case["risk_score"])
+    top = max(alerts, key=lambda a: _SEV_RANK.get(a.get("severity", "low"), 0), default=None)
+    if alerts:
+        conf_level, conf_rationale = _lowest_confidence(alerts)
+        verdict, verdict_rationale = derive_verdict(case["risk_band"], conf_level, case["risk_score"])
+    else:
+        conf_level, conf_rationale = "low", "No detection findings remain for this case."
+        verdict = "insufficient_evidence"
+        verdict_rationale = "No detection rule fired on the remaining events, so there is no basis for a verdict."
+    entities = _entities(events)
 
     attack: dict[str, dict] = {}
     for a in alerts:
@@ -104,7 +156,7 @@ def build_case(case: dict, alerts_by_id: dict, events_by_id: dict, coverage: dic
     return {
         "case_id": case["case_id"], "correlation_key": case["correlation_key"],
         "anchor_event_id": case["anchor_event_id"],
-        "title": f"{top['title']} ({case['correlation_key']})"[:2000],
+        "title": f"{top['title'] if top else 'Case'} ({case['correlation_key']})"[:2000],
         "event_ids": list(case["event_ids"]),
         "assessment": {
             "verdict": verdict, "verdict_rationale": verdict_rationale, "severity": case["severity"],
@@ -113,7 +165,8 @@ def build_case(case: dict, alerts_by_id: dict, events_by_id: dict, coverage: dic
             "coverage_ratio": coverage.get("coverage_ratio", 0),
             "coverage_present": coverage.get("dimensions_present", []),
             "coverage_missing": coverage.get("dimensions_missing", []),
-            "primary_entities": _entities(events), "graph": _graph(events),
+            "primary_entities": entities, "graph": _graph(events),
+            "containment": containment_for(verdict, entities),
         },
         "findings": [{"finding_id": a["alert_id"], "rule_id": a["rule_id"], "title": a["title"],
                       "description": a["description"], "severity": a["severity"], "stance": a["stance"],

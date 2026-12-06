@@ -80,11 +80,45 @@ def run_investigation(
     if not events:
         raise ValueError("No events are available to investigate.")
 
+    selected = match_events(events, request.tool, request.params, known_event_ids)[:request.limit]
+
+    evidence = [
+        RetrievedEvidence(
+            event_id=event.event_id,
+            relevance_score=score,
+            match_reason=reason,
+        )
+        for event, score, reason in selected
+    ]
+
+    return InvestigationResult(
+        tool=request.tool,
+        retrieved_events=[
+            _event_dict(event) for event, _, _ in selected
+        ],
+        evidence=evidence,
+        retrieved_count=len(selected),
+        budget_remaining=budget_remaining - 1,
+        budget_consumed=1,
+        request_hash=_request_hash(request.tool, request.params),
+        message=(
+            f"Retrieved {len(selected)} additional event(s)."
+            if selected
+            else "No additional matching events were found."
+        ),
+    )
+
+
+def match_events(events, tool: str, params: dict[str, str], known_event_ids: set[str] | None = None) -> list:
+    """Return (event, score, reason) for every event the tool would retrieve, best first.
+    Pure and budget-free, so it also serves as a dry-run preview. Events only need the
+    attributes event_id, timestamp, event_type, username and source_ip."""
+
     known_ids = known_event_ids or set()
-    params = request.params
+    candidates = []
     candidates = []
 
-    if request.tool == "get_related_auth_events":
+    if tool == "get_related_auth_events":
         username = params.get("username")
         source_ip = params.get("source_ip")
 
@@ -125,7 +159,7 @@ def run_investigation(
                     known_ids,
                 )
 
-    elif request.tool == "get_post_login_activity":
+    elif tool == "get_post_login_activity":
         username = params.get("username")
         source_ip = params.get("source_ip")
         after_value = params.get("after")
@@ -169,7 +203,7 @@ def run_investigation(
                     known_ids,
                 )
 
-    elif request.tool == "get_ip_context":
+    elif tool == "get_ip_context":
         source_ip = params.get("source_ip")
 
         if not source_ip:
@@ -193,30 +227,4 @@ def run_investigation(
         )
     )
 
-    selected = candidates[:request.limit]
-
-    evidence = [
-        RetrievedEvidence(
-            event_id=event.event_id,
-            relevance_score=score,
-            match_reason=reason,
-        )
-        for event, score, reason in selected
-    ]
-
-    return InvestigationResult(
-        tool=request.tool,
-        retrieved_events=[
-            _event_dict(event) for event, _, _ in selected
-        ],
-        evidence=evidence,
-        retrieved_count=len(selected),
-        budget_remaining=budget_remaining - 1,
-        budget_consumed=1,
-        request_hash=_request_hash(request.tool, request.params),
-        message=(
-            f"Retrieved {len(selected)} additional event(s)."
-            if selected
-            else "No additional matching events were found."
-        ),
-    )
+    return candidates

@@ -14,7 +14,8 @@ from starlette.concurrency import run_in_threadpool
 from app.db import repository as repo
 from app.db.engine import DatabaseNotConfigured, get_engine
 from app.services.assessment import assess_telemetry_coverage, enrich_alerts_with_confidence
-from app.services.case_builder import build_case
+from app.services.case_builder import build_case, containment_for
+from app.services.case_reassessment import planner_candidates
 from app.services.correlation import correlate_alerts
 from app.services.detection import run_detection
 from app.services.ingestion import MAX_FILE_SIZE, ingest_file
@@ -131,35 +132,49 @@ def list_cases():
     return {"schema_version": SCHEMA_VERSION, "request_id": rid, "cases": [_summary(r) for r in rows]}
 
 
-@router.get("/cases/{case_id}")
-def get_case(case_id: str):
-    rid = _rid()
-    try:
-        with get_engine().connect() as conn:
-            r = repo.get_case_row(conn, case_id)
-            if not r:
-                return _err(404, "CASE_NOT_FOUND", f"No case {case_id}.", rid)
-            events = repo.case_events(conn, case_id)
-            findings, attack, missing, decisions = repo.case_children(conn, case_id, r["assessment_id"])
-    except (DatabaseNotConfigured, DBAPIError) as exc:
-        return _db_err(exc, rid)
+def event_json(e) -> dict:
+    return {"event_id": e["event_id"], "timestamp": _ts(e["timestamp"]), "event_type": e["event_type"],
+            "username": e["username"], "source_ip": e["source_ip"], "host": e["host"], "resource": e["resource"],
+            "outcome": e["outcome"], "source_file": e["source_file"], "line_number": e["line_number"],
+            "raw_text": e["raw_text"], "raw_hash": e["raw_hash"]}
 
-    ev = [{"event_id": e["event_id"], "timestamp": _ts(e["timestamp"]), "event_type": e["event_type"],
-           "username": e["username"], "source_ip": e["source_ip"], "host": e["host"], "resource": e["resource"],
-           "outcome": e["outcome"], "source_file": e["source_file"], "line_number": e["line_number"],
-           "raw_text": e["raw_text"], "raw_hash": e["raw_hash"]} for e in events]
-    containment = None
+
+def finding_json(f) -> dict:
+    return {"finding_id": f["finding_id"], "rule_id": f["rule_id"], "title": f["title"],
+            "description": f["description"], "severity": f["severity"], "stance": f["stance"],
+            "weight": _num(f["weight"]), "event_ids": list(f["event_ids"])}
+
+
+def decision_json(d) -> dict:
+    return {"decision_id": d["decision_id"], "case_id": d["case_id"], "decision": d["decision"],
+            "analyst_id": d["analyst_id"], "note": d["note"], "decided_at": _ts(d["decided_at"]), "dry_run": True}
+
+
+def containment_json(r) -> dict | None:
     if r["containment_action"]:
-        containment = {"action": r["containment_action"], "target": r["containment_target"],
-                       "rationale": r["containment_rationale"], "dry_run": True}
+        return {"action": r["containment_action"], "target": r["containment_target"],
+                "rationale": r["containment_rationale"], "dry_run": True}
+    # Assessments stored before containment was derived: apply the same pure rule to the stored verdict/entities.
+    c = containment_for(r["verdict"], list(r["primary_entities"]))
+    return {**c, "dry_run": True} if c else None
+
+
+def case_detail(conn, case_id: str, rid: str) -> dict | None:
+    """Full CaseDetail for the case's current assessment, or None if the case does not exist."""
+    r = repo.get_case_row(conn, case_id)
+    if not r:
+        return None
+    events = repo.case_events(conn, case_id)
+    findings, attack, missing, decisions = repo.case_children(conn, case_id, r["assessment_id"])
+    candidates = planner_candidates(events, repo.dataset_event_index(conn, r["dataset_id"]),
+                                    repo.used_queries(conn, case_id), r["budget_remaining"])
+    ev = [event_json(e) for e in events]
     return {"schema_version": SCHEMA_VERSION, "request_id": rid, "summary": _summary(r),
             "verdict_rationale": r["verdict_rationale"],
             "confidence": {"level": r["confidence_level"], "rationale": r["confidence_rationale"]},
             "coverage": {"ratio": _num(r["coverage_ratio"]), "present": list(r["coverage_present"]),
                          "missing": list(r["coverage_missing"])},
-            "findings": [{"finding_id": f["finding_id"], "rule_id": f["rule_id"], "title": f["title"],
-                          "description": f["description"], "severity": f["severity"], "stance": f["stance"],
-                          "weight": _num(f["weight"]), "event_ids": list(f["event_ids"])} for f in findings],
+            "findings": [finding_json(f) for f in findings],
             "missing_evidence": [{"missing_id": m["missing_id"], "telemetry": m["telemetry"],
                                   "why_it_matters": m["why_it_matters"]} for m in missing],
             "attack_mappings": [{"technique_id": m["technique_id"], "name": m["name"], "tactic": m["tactic"],
@@ -168,11 +183,22 @@ def get_case(case_id: str):
             "timeline": [{"event_id": e["event_id"], "timestamp": e["timestamp"], "label": e["event_type"]}
                          for e in ev],
             "planner": {"budget_total": r["investigation_budget_total"], "budget_remaining": r["budget_remaining"],
-                        "candidates": []},
-            "containment": containment,
-            "decisions": [{"decision_id": d["decision_id"], "case_id": d["case_id"], "decision": d["decision"],
-                           "analyst_id": d["analyst_id"], "note": d["note"], "decided_at": _ts(d["decided_at"]),
-                           "dry_run": True} for d in decisions]}
+                        "candidates": candidates},
+            "containment": containment_json(r),
+            "decisions": [decision_json(d) for d in decisions]}
+
+
+@router.get("/cases/{case_id}")
+def get_case(case_id: str):
+    rid = _rid()
+    try:
+        with get_engine().connect() as conn:
+            detail = case_detail(conn, case_id, rid)
+    except (DatabaseNotConfigured, DBAPIError) as exc:
+        return _db_err(exc, rid)
+    if detail is None:
+        return _err(404, "CASE_NOT_FOUND", f"No case {case_id}.", rid)
+    return detail
 
 
 @router.get("/cases/{case_id}/report")
